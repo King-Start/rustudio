@@ -1,11 +1,10 @@
 name: Android APK
 
-# Manual trigger only so private repo runs never burn Actions minutes on normal pushes.
 on:
   workflow_dispatch:
     inputs:
       abi:
-        description: Target ABI (arm64-v8a for 64-bit devices, armeabi-v7a for 32-bit ARM devices, x86_64 for emulator, universal for arm64+x86_64)
+        description: Target ABI
         required: false
         default: arm64-v8a
         type: choice
@@ -14,23 +13,27 @@ on:
           - armeabi-v7a
           - x86_64
           - universal
+  push:
+    tags:
+      - 'android-v*'
 
 permissions:
-  contents: read
+  contents: write
 
 env:
   CARGO_INCREMENTAL: 0
+  ABI: ${{ github.event.inputs.abi || 'arm64-v8a' }}
 
 jobs:
   android-build:
-    timeout-minutes: 45
+    timeout-minutes: 60
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
 
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: ${{ inputs.abi == 'x86_64' && 'x86_64-linux-android' || (inputs.abi == 'armeabi-v7a' && 'armv7-linux-androideabi' || (inputs.abi == 'universal' && 'aarch64-linux-android,x86_64-linux-android' || 'aarch64-linux-android')) }}
+          targets: ${{ env.ABI == 'x86_64' && 'x86_64-linux-android' || (env.ABI == 'armeabi-v7a' && 'armv7-linux-androideabi' || (env.ABI == 'universal' && 'aarch64-linux-android,x86_64-linux-android' || 'aarch64-linux-android')) }}
 
       - uses: Swatinem/rust-cache@v2
 
@@ -62,7 +65,7 @@ jobs:
           fi
           trap 'rm -f "$RUNNER_TEMP/release.keystore"' EXIT
           chmod +x tools/android/build-apk.sh
-          case "${{ inputs.abi }}" in
+          case "$ABI" in
             armeabi-v7a) tools/android/build-apk.sh --arm32 ;;
             x86_64)      tools/android/build-apk.sh --x86_64 ;;
             universal)   tools/android/build-apk.sh --universal ;;
@@ -71,20 +74,22 @@ jobs:
 
       - name: Verify APK contents
         run: |
-          APK=$(ls target/android/rustudio-*-${{ inputs.abi }}.apk | head -n 1)
+          APK=$(ls target/android/rustudio-*-${ABI}.apk | head -n 1)
           test -f "$APK"
           unzip -l "$APK" | grep -q 'classes.dex'
           unzip -l "$APK" | grep -q 'assets/resources/api-dump.json'
-          if [ "${{ inputs.abi }}" = "x86_64" ]; then
-            unzip -l "$APK" | grep -q 'lib/x86_64/librustudio_android.so'
-          elif [ "${{ inputs.abi }}" = "armeabi-v7a" ]; then
-            unzip -l "$APK" | grep -q 'lib/armeabi-v7a/librustudio_android.so'
-          else
-            unzip -l "$APK" | grep -q 'lib/arm64-v8a/librustudio_android.so'
-          fi
+          unzip -l "$APK" | grep -q 'lib/arm64-v8a/librustudio_android.so'
 
       - uses: actions/upload-artifact@v4
         with:
-          name: rustudio-android-${{ inputs.abi }}
-          path: target/android/rustudio-*-${{ inputs.abi }}.apk
+          name: rustudio-android-${{ env.ABI }}
+          path: target/android/rustudio-*-${{ env.ABI }}.apk
           retention-days: 14
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/android-v')
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name }}
+          generate_release_notes: true
+          files: target/android/rustudio-*-${{ env.ABI }}.apk

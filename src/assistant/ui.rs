@@ -2434,7 +2434,9 @@ impl Editor {
         input_max_h: f32,
         send_prompt: &mut Option<String>,
     ) {
-        let busy = self.assistant.is_busy();
+        // A transient retry is cancellable: keep the composer usable so the
+        // user can send another prompt without creating a new chat.
+        let busy = self.assistant.is_busy() && self.assistant.pending_retry.is_none();
         let has_attachments = !self.assistant.pending_attachments.is_empty();
         let has_text = !self.assistant.input.trim().is_empty() || has_attachments;
         let focus_id = ui.id().with("assistant_input_focused");
